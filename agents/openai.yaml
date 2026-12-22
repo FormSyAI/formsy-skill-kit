@@ -1,0 +1,4 @@
+interface:
+  display_name: "FormSy Skill Kit · 知识吸收与调用"
+  short_description: "将专业 Skill 完整吸收为知识包，自动选择解读方式并核查实际产物"
+  default_prompt: "用 $formsy-skill-kit 调用这个知识包，按适用规则给出判断与执行证据。"
