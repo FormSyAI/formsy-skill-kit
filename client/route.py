@@ -65,7 +65,7 @@ def discover():
                 if obj.get('id')==number:
                     return obj['result']
             raise TimeoutError('skills/list timed out')
-        rpc('initialize',dict(clientInfo=dict(name='formsy_knowledge_reader',title='FormSy',version='5.5.2'),
+        rpc('initialize',dict(clientInfo=dict(name='formsy_knowledge_reader',title='FormSy',version='5.5.3'),
                               capabilities=dict(experimentalApi=True)),1)
         rpc('initialized',{})
         groups=rpc('skills/list',dict(cwds=[cwd],forceReload=True),2)['data']
@@ -109,7 +109,7 @@ def inspect_package(pkg,pins):
              'manifest.json','audit.json','cards.json','engine/absorb.py','A.json','B.json','review.json'}<=set(checks),'missing files')
     manifest=read(pkg/'manifest.json')
     audit=read(pkg/'audit.json')
-    require(manifest['engine']==('5.5.2' if 'reader_protocol' in manifest else '5.5') and 'root' not in manifest,'unknown package format')
+    require(manifest['engine'] in (('5.5.2','5.5.3') if 'reader_protocol' in manifest else ('5.5',)) and 'root' not in manifest,'unknown package format')
     require(audit['state']=='READY' and not audit['stats']['issues'],'not ready')
     rules=read(pkg/'rules.json')
     require(rules and digest(rules)==digest(audit['rules']) and len(rules)==audit['stats']['total_rules'],'rule mismatch')

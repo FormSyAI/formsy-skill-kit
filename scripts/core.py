@@ -1,7 +1,7 @@
 """FormSy V5.5 standalone. Adapted from v55_core, rule_ir and declarative_extract."""
 import ast, hashlib, json, re, yaml
 from typing import Dict, Any, Optional, List
-ENGINE_VERSION = "formsy-ir-5.5.2"
+ENGINE_VERSION = "formsy-ir-5.5.3"
 ALLOWED_VERDICTS = {"P","F","U","N","NEEDS_CONTEXT"}
 def sha256_text(text):
     return "sha256:"+hashlib.sha256(text.encode()).hexdigest()

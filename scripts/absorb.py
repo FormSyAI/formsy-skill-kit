@@ -271,7 +271,7 @@ def publish(w,dest,register=False):
             for path in (w/'annex').rglob('*'):
                 need(not path.is_symlink() and (path.is_file() or path.is_dir()),'invalid annex path')
             shutil.copytree(w/'annex',root/'annex')
-        save(root/'manifest.json',dict(engine='5.5.2',reader_protocol='1.0',files=manifest['files']))
+        save(root/'manifest.json',dict(engine='5.5.3',reader_protocol='1.0',files=manifest['files']))
         save(root/'rules.json',p['rules'])
         save(root/'cards.json',p['cards'])
         save(root/'support.json',p['support'])
