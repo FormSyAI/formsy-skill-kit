@@ -53,7 +53,7 @@ def inventory(src):
     need(text(src/'SKILL.md') and text(src/'SKILL.md').strip(),'empty or unreadable SKILL.md')
     return entries
 
-def links(src,files):
+def links(src,files,annex=None):
     absent=[]
     for name in files:
         if not name.lower().endswith(('.md','.mdx')):continue
@@ -61,9 +61,19 @@ def links(src,files):
             for target in re.findall(r'\]\(<?([^\s>)]+)',part):
                 u=urllib.parse.urlsplit(target)
                 if u.scheme or u.netloc or not u.path:continue
-                p=((src/name).parent/urllib.parse.unquote(u.path)).resolve()
-                if src not in (p,*p.parents) or not p.exists() or '.git' in p.relative_to(src).parts:
-                    absent.append(name+' → '+target)
+                raw=P(urllib.parse.unquote(u.path))
+                local=(src/name).parent/raw
+                p=local.resolve()
+                if src in (p,*p.parents) and p.exists() and '.git' not in p.relative_to(src).parts:
+                    continue
+                # Only compare an explicitly archived relative Markdown reference. Never auto-copy.
+                if (annex and not raw.is_absolute() and '..' in raw.parts and '.git' not in local.parts
+                        and p.suffix.lower() in ('.md','.mdx') and src not in p.parents
+                        and p==P(os.path.abspath(local)) and not any(q.is_symlink() for q in (local,*local.parents))):
+                    rel=p.relative_to(os.path.commonpath([src,p])).as_posix()
+                    if rel in annex and p.is_file() and sha(p)==annex[rel]:
+                        continue
+                absent.append(name+' → '+target)
     return sorted(set(absent))
 
 def init(src,w):
@@ -128,6 +138,7 @@ def check_evidence(w,files,review,issues):
         need(P(log).name==log and log not in ('','.','..'),'evidence needs filename only')
         p=w/'evidence'/log
         need(p.is_file() and not p.is_symlink() and p.stat().st_size and t['sha256']==sha(p),'bad evidence '+log)
+        need(all(type(t[k]) is int for k in ('checked','exit','failed','skipped')),'integer test counts required '+log)
         need(t['command'].strip() and t['checked']>0 and t['exit']==0 and t['failed']==0 and t['skipped']==0,'unresolved native result '+log)
         need(t['files'] and set(t['files'])<=files.keys(),'unbound test files')
         seen.update(t['files'])
@@ -153,7 +164,6 @@ def inspect_all(w,src,stats,pending):
     files=manifest['files']
     issues=stats['issues']
     need(src.is_dir() and inventory(src)==files,'source changed. Start a new version.')
-    for missing in links(src,files):issues.append('missing source link '+missing)
     ma,a=track(w/'A.json',src,files,issues)
     mb,b=track(w/'B.json',src,files,issues)
     need(ma!=mb,'record distinct extraction and cross-check methods')
@@ -166,6 +176,7 @@ def inspect_all(w,src,stats,pending):
         need(u['source'].strip() and all(type(u[k])==int and u[k]>=0 for k in ('input_tokens','cached_tokens','output_tokens')),'usage needs an actual receipt')
     stats['native_runs']=len(review['native'])
     check_evidence(w,files,review,issues)
+    for missing in links(src,files,review.get('annex')):issues.append('missing source link '+missing)
     proofs=[]
     for k in sorted(a.keys()|b.keys()):
         if k not in a or k not in b:

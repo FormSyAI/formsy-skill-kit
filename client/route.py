@@ -87,12 +87,21 @@ def resolve(value):
     index=Path(os.getenv('FORMSY_KNOWLEDGE_HOME') or Path.home()/'.local/share/formsy/knowledge-packages').expanduser()
     opts=[]
     for item in index.glob('*.json'):
+        if not item.stem.startswith(prefix):
+            continue
         info=read(item)
-        if info['name']==name and item.stem.startswith(prefix):
+        if info['name']==name:
             require(info['pin']=='sha256:'+item.stem,'bad index pin')
             opts.append((Path(info['path']).resolve(),info['pin']))
     require(len(opts)==1,'unknown or ambiguous name. Use an explicit path or @name#digest.')
-    return opts[0]
+    pkg, pin = opts[0]
+    source = pkg/'source/SKILL.md'
+    require(source.is_file() and not source.is_symlink(), 'missing skill source')
+    raw = source.read_bytes()
+    match = re.search(r'''(?m)^name:[ \t]*["']?([a-zA-Z0-9_.-]+)["']?[ \t]*$''',
+                      raw.decode('utf8').replace('\r\n','\n'))
+    require(name == (match[1] if match else 'skill-' + sha(raw)[7:19]), 'catalog name mismatch')
+    return pkg, pin
 
 
 def inspect_package(pkg,pins):
@@ -255,11 +264,17 @@ def route(args):
         snapshot=os.getenv('FORMSY_HOST_INVENTORY')
         if snapshot:
             context=json.loads(base64.b64decode(snapshot,validate=True))
-            require(context['cwd']==str(Path.cwd()) and 0<=time.time()-context['ts']<300,
-                    'stale host inventory')
+            age=time.time()-context['ts']
+            require(context['cwd']==str(Path.cwd()) and age>=0, 'invalid host inventory')
             skills=context['skills']
             require(isinstance(skills,list),'inventory unavailable')
-            log['discovery']='host'
+            if age>=300:
+                # Never reuse an expired selection or override a disabled reader.
+                if select_reader(skills,reader,args.action)[0] is not None:
+                    skills=discover()
+                log['discovery']='refresh'
+            else:
+                log['discovery']='host'
         else:
             skills=discover()
             log['discovery']='live'

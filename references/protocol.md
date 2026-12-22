@@ -23,7 +23,7 @@
 - 不填写 tier。系统根据最终表达式自动分层，忽略输入中的旧标签。没有剩余语义或额外证据要求时，单字段等于、不等于、在名单内或名单外归入 L1_light，阈值、跨字段和组合条件归入 L1_lean。所有含公式的层级都执行 Lean 样例检查和变异测试。层级只描述表达能力，不能证明原文已完整转化。
 - L2_hybrid 保留所有硬条件及完整 residual 或证据要求。L3_context 仅在无法可靠表示公式时使用，formal_expr 为 null，bind 为 {}，residual 详细写明适用条件、判断顺序、例外、证据、失败与纠正。完整吸收要求这些能力也可照此使用。若缺关键事实或不知道该怎样判断，登记 unresolved。evidence_requirements 数组元素例如 {"kind":"platform_run_log","missing_verdict":"NEEDS_CONTEXT","description":"核对部署回执"}，缺客观实现的证据用 U。无需额外证据填 []。
 - 先找各自能被反例推翻的条件，再决定剩余内容。对“必须交付哪些材料、满足哪些项目、哪些例外允许缺项”按场景逐项拆分。能从事实独立判定的条件写入公式；只凭字段存在无法判断内容质量，保留检查方法。已有完整清单时逐件移除验证，缺件应触发失败。清单未提供或无法识别时保留未知，不要让模型直接填一个“全部合格”的布尔值。仅当找不到有依据、可观察的条件时才整条保留为语境判断。
-- 绑定值类型为 Bool、Nat、String、List Bool、List String、Option String。YAML 或 JSON 只接受单个文档。路径支持 $.spec.name、$.items[0]、$.items[*].id。from 可为 path、path_exists、path_keys、path_max_len。path 支持 transform 为 len、max_len、parse_mi、image_tag。区分字段缺失和断言字段必须存在。直接从报告读出的数值或计数在 path 绑定中标记 "measurement":true，限无转换的 Nat 或 Int。类型错误时缺乏有效测量，判 U。不要将配置字面量要求标成测量。Python AST 的 from 可为 ast_call_exists 及 ast_call_kwarg_eq，给出 func，后者另给 kwarg 和 value。复杂语法和外部资源不得臆造解析器，保留原检查器、输入、版本、运行命令和证据步骤。
+- 绑定值类型为 Bool、Nat、String、List Bool、List String、Option String。YAML 或 JSON 只接受单个文档。路径支持 $.spec.name、$.items[0]、$.items[*].id。from 可为 path、path_exists、path_keys、path_max_len。path 支持 transform 为 len、max_len、parse_mi、image_tag。len 先区分字符数、数组项数与对象键数。正式包遇到该路径的计数单位未在规则样例中验证时返回 U，回查原文和输入，不据此推断业务失败。区分字段缺失和断言字段必须存在。直接从报告读出的数值或计数在 path 绑定中标记 "measurement":true，限无转换的 Nat 或 Int。类型错误时缺乏有效测量，判 U。不要将配置字面量要求标成测量。Python AST 的 from 可为 ast_call_exists 及 ast_call_kwarg_eq，给出 func，后者另给 kwarg 和 value。复杂语法和外部资源不得臆造解析器，保留原检查器、输入、版本、运行命令和证据步骤。
 - formal_expr 支持 cmp 的 eq/ne/lt/le/gt/ge、in_set 或 not_in_set 的 field/values、keys_exact 的 field/keys、set_eq 的 field/target_field、all_true 的 field、and/or 的 args 及 not 的 arg。数值还支持 ceil_div_eq、floor_div_eq（out/num/unit），mul_eq（out/src/mul），map_bool（out/cond/on_true/on_false），override_priority（out/special/fallback），luma_proof（out/wait/amount/unit/bound/cmp/mul/inc）。字段名用英文标识符。空列表全称判断为真，需要非空时另加长度约束。
 
 ## cases.json
@@ -49,4 +49,4 @@
 
 按原文的命令强度、对象、作用域三个维度分别归类。先查章节名、清单归属和示例边界，再判断正文。明确要求使用某写法时，有效性需结合语境判断不等于建议。保留原句的义务强度，把“怎样才算有意义或合适”放入 residual。若只有模糊质量目标、没有可直接执行的具体动作，保留主观裁量与证据要求。例子说明允许的一种实现，不得把示例版本锁成唯一值。不要把条件归到邻近标题的作用域。仅见局部片段且上下文无法定界时明确呈报分歧，避免猜成通用要求。 
 
-比较两个有符号整数时可用 {"op":"compare_fields","field":"actual","other":"target","cmp":"ge"}，两项类型均为 Int。先按相同精度无损换算到整数单位，不能通过舍入掩盖超标。原包外必需的已核查材料（如固定版本的规范和许可证）可放 WORK/annex，review.json 的 annex 须逐项记录相对路径到 sha256:完整摘要的映射。不要打包外部秘密或未授权的工具。
+比较两个有符号整数时可用 {"op":"compare_fields","field":"actual","other":"target","cmp":"ge"}，两项类型均为 Int。先按相同精度无损换算到整数单位，不能通过舍入掩盖超标。原包外必需的已核查材料（如固定版本的规范和许可证）可放 WORK/annex，review.json 的 annex 须逐项记录相对路径到 sha256:完整摘要的映射。不要打包外部秘密或未授权的工具。对 Skill 目录外、已获授权的仓库 Markdown 相对引用，将文件按最近共同目录下的相对路径原样存入 annex 并登记摘要。例如 ../../README.md 对应 annex/README.md。原件、附件和摘要必须一致。缺失、链接跳转或未获授权的引用继续列为缺口。

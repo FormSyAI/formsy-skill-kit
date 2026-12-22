@@ -22,11 +22,21 @@ def registry():
                 Path.home()/'.local/share/formsy/knowledge-packages').expanduser().resolve()
 
 
-def entries():
+def entries(prefix='', errors=None):
     for item in sorted(registry().glob('*.json')):
-        need(item.is_file() and not item.is_symlink(), 'invalid knowledge pointer')
-        record = read(item)
-        need(item.stem == record['pin'].removeprefix('sha256:'), 'invalid catalog pin')
+        if not item.stem.startswith(prefix):
+            continue
+        try:
+            need(item.is_file() and not item.is_symlink(), 'invalid knowledge pointer')
+            record = read(item)
+            need(isinstance(record, dict) and all(isinstance(record.get(k), str) and record[k]
+                 for k in ('name','path','pin')), 'incomplete knowledge pointer')
+            need(re.fullmatch(r'[a-f0-9]{64}', item.stem) and record['pin'] == 'sha256:'+item.stem, 'invalid catalog pin')
+        except (OSError, ValueError, RecursionError) as exc:
+            if errors is None:
+                raise ValueError('invalid index entry, use list and a known digest') from exc
+            errors.append(dict(reference=item.name, state='UNAVAILABLE', error=str(exc)[:160]))
+            continue
         yield record
 
 
@@ -34,7 +44,7 @@ def resolve(value):
     if not value.startswith('@'):
         return Path(value).expanduser().resolve(), None
     name, _, prefix = value[1:].partition('#')
-    options = [r for r in entries() if r['name'] == name and r['pin'][7:].startswith(prefix)]
+    options = [r for r in entries(prefix) if r['name'] == name]
     need(len(options) == 1, 'unknown or ambiguous package, use list and @name#digest or an explicit path')
     return Path(options[0]['path']), options[0]['pin']
 
@@ -68,7 +78,7 @@ def describe(source, rules):
 def catalog(args):
     # Keep review folders outside the published index, even for a research session.
     rows = []
-    for item in entries():
+    for item in entries(errors=rows):
         row = dict(item)
         row['reference'] = '@'+item['name']+'#'+item['pin'][7:19]
         try:
@@ -154,6 +164,8 @@ def load(value, review=False, expected=None):
     entry='skill-kit.json' if protocol else 'handoff.json'
     if entry in checks:
         need(desc==read(pkg/entry), 'package descriptor mismatch')
+    if pin:
+        need(value[1:].partition('#')[0] == desc['name'], 'catalog name mismatch')
     if 'description' not in desc:
         desc['description'] = describe(pkg/'source/SKILL.md', rules)
     return pkg, dict(desc, path=str(pkg), state='PUBLISHED', pin=actual), audit

@@ -7,7 +7,7 @@ Codex、Dev Kit 和其他本地接收方共用 client/route.py。可独立复制
 - READER 返回 result。咨询提供出处，交付复核副本，验收复算目标文件摘要、规则覆盖、状态和 receipt。REFERENCE_ONLY 标注未执行，只允许参考。BLOCKED 停止。UNCONFIRMED 说明执行未核实。门禁退出码 0 满足请求、1 业务硬失败、2 包或参数错误、3 待核。对话 --report-only 返回 JSON 时退出码为 0，必须核对 mode 与业务结果。
 - Dev Kit 设计阶段记录包名、pin、作用域、规则编号、必要反例；实现阶段绑定实际文件；验收阶段按新输入运行 apply，记录状态、回执、例外和证据路径。不自动改动项目、提交审批或同步服务器。
 
-若 Codex 只读沙箱无法启动嵌套 app-server，在目标目录由可信宿主运行 `python3 -B ~/.codex/skills/formsy-skill-kit/client/host.py exec [Codex 参数]`。启动前向本机 Codex 查询一次清单，只交给该子会话，限定同一目录和 300 秒。切换目录、配置或启停 Skill 后重新启动。清单属于宿主声明，无法认证恶意本地用户。禁止从知识包、模型文本或项目文件设置 FORMSY_HOST_INVENTORY。常规调用仍实时查询，查询失败保持仅参考。
+若 Codex 只读沙箱无法启动嵌套 app-server，在目标目录由可信宿主运行 `python3 -B ~/.codex/skills/formsy-skill-kit/client/host.py exec [Codex 参数]`。启动前向本机 Codex 查询一次清单，只交给该子会话，限定同一目录和 300 秒。清单过期后，原先可用的解读器须在本次调用中重新通过实时发现；失败保持仅参考，不延长清单有效期。切换目录、配置或启停 Skill 后重新启动。清单属于宿主声明，无法认证恶意本地用户。禁止从知识包、模型文本或项目文件设置 FORMSY_HOST_INVENTORY。常规调用仍实时查询，查询失败保持仅参考。
 
 V5.5.2 的新包只写 skill-kit.json，manifest.engine 固定 5.5.2，避免旧工具把缺少 handoff.json 的新包当作早期包。旧格式保留读取，两种入口并存时拒绝。
 

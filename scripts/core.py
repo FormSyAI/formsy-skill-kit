@@ -232,9 +232,9 @@ def _apply_transform(val: Any, transform: Optional[str]) -> Any:
     if transform == "len":
         return len(val) if hasattr(val, "__len__") else _SENTINEL
     if transform == "max_len":
-        if isinstance(val, list) and val:
-            return max(len(str(x)) for x in val)
-        return 0
+        if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+            return _SENTINEL
+        return max(map(len, val), default=0)
     if transform == "str_set_list":
         return [str(x) for x in val] if isinstance(val, list) else _SENTINEL
     raise ValueError(f"Unknown transform: {transform}")
@@ -270,6 +270,7 @@ def extract_fact_bundle_yaml(
     raw_text: str,
     bind_spec: Dict[str, Dict[str, Any]],
     doc_filter: Optional[Dict[str, Any]] = None,
+    contrast=None,
 ) -> Dict[str, Any]:
     """
     从 YAML/JSON 文本提取带完整来源留痕的 FactBundle：
@@ -300,7 +301,7 @@ def extract_fact_bundle_yaml(
                 raise ValueError('invalid JSON value')
             docs=[json.loads(raw_text,object_pairs_hook=unique,parse_constant=invalid)]
         else:
-            docs = [d for d in yaml.load_all(raw_text, Loader=UniqueLoader) if d is not None]
+            docs = list(yaml.load_all(raw_text, Loader=UniqueLoader))
     except (yaml.YAMLError,ValueError,TypeError) as e:
         ln = e.problem_mark.line + 1 if getattr(e, "problem_mark", None) else "?"
         return {
@@ -314,7 +315,7 @@ def extract_fact_bundle_yaml(
         }
 
     matched = [(i, d) for i, d in enumerate(docs) if _match_doc_filter(d, doc_filter)]
-    if len(matched) != 1:
+    if len(matched) != 1 or matched[0][1] is None:
         return {
             "artifact": artifact_name,
             "file_sha256": fhash,
@@ -334,6 +335,13 @@ def extract_fact_bundle_yaml(
         val = _SENTINEL
         if src_kind == "path":
             val = query_path(doc, path_expr)
+            if contrast and spec.get("transform") == "len" and val is not _SENTINEL:
+                # Character count, item count and key count are different units.
+                # Never issue a length verdict for an untested unit in an existing package.
+                kinds = {type(query_path(yaml.load(case["raw"], Loader=UniqueLoader), path_expr))
+                         for case in contrast.values()}
+                if type(val) not in kinds:
+                    val = _SENTINEL
             val = _apply_transform(val, spec.get("transform"))
         elif src_kind == "path_exists":
             v = query_path(doc, path_expr)
@@ -661,12 +669,12 @@ def facts_for(r,raw,name):
         if next(iter(r['bind'].values()))['from'].startswith('ast_'):
             bundle=extract_fact_bundle_python_ast(name,raw,r['bind'])
         else:
-            bundle=extract_fact_bundle_yaml(name,raw,r['bind'])
+            bundle=extract_fact_bundle_yaml(name,raw,r['bind'],contrast=r.get('contrast'))
         for key,item in bundle['facts'].items():
             if item['status']=='observed' and type_ok(item['value'],r['bind'][key]['type']):
                 item['type']=r['bind'][key]['type']
         return bundle
-    except (ValueError,TypeError,OverflowError,RecursionError) as e:
+    except (ValueError,TypeError,OverflowError,RecursionError,yaml.YAMLError) as e:
         return dict(artifact=name,file_sha256=sha256_text(raw),extractor='v55',facts={},bundle_status='PARSE_ERROR',error=str(e),slices=[])
 
 def lean_val(v,t):
