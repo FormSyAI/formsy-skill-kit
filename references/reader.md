@@ -13,4 +13,4 @@ V5.5.2 的新包只写 skill-kit.json，manifest.engine 固定 5.5.2，避免旧
 
 项目如需 Dev Kit 同时采用该工具，可将 client/AGENTS.md.example 的一段说明合入项目 AGENTS.md，保留原要求。显式调用示例为“请用 $formsy-development-kit 与 $formsy-skill-kit 检查 material 中知识包对 target.json 的发布要求，附本轮回执”。自动触发受模型选择影响，自动发布请直接执行 route.py apply 并检查退出码。
 
-V5.5.3 保持协议 1.0，新包 manifest.engine 为 5.5.3。能力描述来自原 Skill 的 description，缺失时从前几条规则提取。list 核对包摘要并兼容旧索引，不改写旧包。选择由当前模型完成，仍需先调用主体 Skill。研究时可显式传 list --review-dir PATH，各子目录须含 audit.json、manifest.json 和与源摘要一致的 source/SKILL.md。只在此次查询中列出，不登记，不参与发布。审阅 pin 绑定 audit.json，不能认证来源。
+V5.5.4 保持协议 1.0，新包 manifest.engine 为 5.5.4。能力描述来自原 Skill 的 description，缺失时从前几条规则提取。list 核对包摘要并兼容旧索引，不改写旧包。选择由当前模型完成，仍需先调用主体 Skill。研究时可显式传 list --review-dir PATH，各子目录须含 audit.json、manifest.json 和与源摘要一致的 source/SKILL.md。只在此次查询中列出，不登记，不参与发布。审阅 pin 绑定 audit.json，不能认证来源。

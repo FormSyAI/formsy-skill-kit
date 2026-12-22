@@ -2,7 +2,7 @@
 name: formsy-skill-kit
 description: "FormSy Skill Kit。按任务从已登记的知识库自主选包、装载专业规则和诊断问题，也能生产与交付 FormSy 知识包。用户提到 skill-kit.json、专业知识包、按包审查文件、将 Skill 全量内化、已有包复用或 Dev Kit 采用专业规则时优先用此入口。支持 FormSy/5.5 老包。"
 metadata:
-  version: "5.5.3"
+  version: "5.5.4"
 ---
 
 # FormSy Skill Kit
@@ -27,4 +27,4 @@ metadata:
 
 ## 生产完整知识包
 
-用户要求全量内化、更新或继续时读[吸收步骤](references/absorption.md)及[录入协议](references/protocol.md)。仅在 publish 输出 COMPLETE 后主动交付目录、报告、名称、摘要、范围和未覆盖项。默认按名登记，用户要求不登记则不加 --register。不能只发布部分规则或将有限样例通过称为完整等价。示例请求为“用 $formsy-skill-kit 按 @名称#摘要 检查本次交付文件”。调用方集成见[接口说明](references/reader.md)。
+用户要求全量内化、更新或继续时读[吸收步骤](references/absorption.md)及[录入协议](references/protocol.md)。按公式、剩余语义与证据要求自动分层。不设入库审批。校验失败时自行回查原文、补证并重试，不能消除的缺口明确报告。仅在 publish 输出 COMPLETE 后主动交付目录、报告、名称、摘要、范围和未覆盖项。默认按名登记，用户要求不登记则不加 --register。不能只发布部分规则或将有限样例通过称为完整等价。示例请求为“用 $formsy-skill-kit 按 @名称#摘要 检查本次交付文件”。调用方集成见[接口说明](references/reader.md)。

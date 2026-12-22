@@ -128,7 +128,7 @@ def load(value, review=False, expected=None):
                 'source/SKILL.md','engine/absorb.py','report.html','cards.json','A.json','B.json','review.json'}
     need(required <= checks.keys(), 'incomplete package')
     manifest, audit = read(pkg/'manifest.json'), read(pkg/'audit.json')
-    need(manifest['engine'] in (('5.5.2','5.5.3') if 'reader_protocol' in manifest else ('5.5',)) and 'root' not in manifest, 'unsupported package version')
+    need(manifest['engine'] in (('5.5.2','5.5.3','5.5.4') if 'reader_protocol' in manifest else ('5.5',)) and 'root' not in manifest, 'unsupported package version')
     need(audit['state']=='READY' and not audit['stats']['issues'], 'audit not ready')
     rules = audit['rules']
     need(rules and len(rules) == audit['stats']['total_rules'], 'rule count mismatch')
@@ -144,13 +144,13 @@ def load(value, review=False, expected=None):
     for rule in rules:
         rid = rule['rule_id']
         need(rows[rid]['file'] in files, 'unknown source file')
-        source_rule = make_rule(rows[rid], pkg/'source', files)
+        source_rule = make_rule(rows[rid], pkg/'source', files, legacy=manifest['engine']!='5.5.4')
         need(canonical(dict(source_rule, contrast=cases[rid]))==canonical(rule), 'rule anchor mismatch '+rid)
     protocol = manifest.get('reader_protocol')
     need(protocol in (None, '1.0'), 'unsupported reader protocol')
     need(('skill-kit.json' in checks)==(protocol is not None) and
          not (protocol and 'handoff.json' in checks), 'ambiguous or missing reader declaration')
-    desc = descriptor(pkg,rules,protocol is not None,manifest['engine']=='5.5.3')
+    desc = descriptor(pkg,rules,protocol is not None,manifest['engine'] in ('5.5.3','5.5.4'))
     entry='skill-kit.json' if protocol else 'handoff.json'
     if entry in checks:
         need(desc==read(pkg/entry), 'package descriptor mismatch')
@@ -167,7 +167,7 @@ def handoff(pkg, info, register):
         base.mkdir(mode=0o700, parents=True, exist_ok=True)
         save(base/(info['pin'][7:]+'.json'), {k:info[k] for k in ('name','path','pin','scopes','description')})
         result['reference'] = '@'+info['name']+'#'+info['pin'][7:19]
-    tool = str(Path.home()/'.local/share/formsy/skill-kit/5.5.3/route.py')
+    tool = str(Path.home()/'.local/share/formsy/skill-kit/5.5.4/route.py')
     if Path(__file__).resolve().parent.name == 'scripts':
         tool = str(Path(__file__).resolve().parents[1]/'client/route.py')
     result['consult'] = join(['python3','-B',tool,'consult',str(pkg),'--pin',info['pin']])

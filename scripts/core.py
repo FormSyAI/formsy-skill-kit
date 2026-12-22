@@ -1,7 +1,7 @@
 """FormSy V5.5 standalone. Adapted from v55_core, rule_ir and declarative_extract."""
 import ast, hashlib, json, re, yaml
 from typing import Dict, Any, Optional, List
-ENGINE_VERSION = "formsy-ir-5.5.3"
+ENGINE_VERSION = "formsy-ir-5.5.4"
 ALLOWED_VERDICTS = {"P","F","U","N","NEEDS_CONTEXT"}
 def sha256_text(text):
     return "sha256:"+hashlib.sha256(text.encode()).hexdigest()
@@ -522,6 +522,7 @@ def evaluate_rule_v55(
             e=rule["formal_expr"]
             if (e.get("op")=="cmp" and e.get("cmp")=="eq" and e["field"]==f
                     and spec["from"]=="path" and not spec.get("transform")
+                    and not spec.get("measurement")
                     and "[*]" not in spec["path"] and bundle["facts"][f]["status"]=="observed"
                     and type(flat_facts[f]) is not type(e["value"])):
                 return _log("F",f"{f}: observed {type(flat_facts[f]).__name__}, expected {spec['type']} literal",
@@ -587,6 +588,17 @@ def leaves(e):
     else:
         yield e
 
+def infer_tier(r):
+    """Describe the encoded condition, independently of risk or publication."""
+    e=r['formal_expr']
+    if e is None:
+        return 'L3_context'
+    if r['residual'] or r['evidence_requirements']:
+        return 'L2_hybrid'
+    simple=(e['op'] in ('in_set','not_in_set') or
+            (e['op']=='cmp' and e['cmp'] in ('eq','ne')))
+    return 'L1_light' if simple else 'L1_lean'
+
 def check_ir(r):
     e=r['formal_expr']
     need(r['tier'] in ('L1_light','L1_lean','L2_hybrid','L3_context'),'tier')
@@ -631,6 +643,8 @@ def check_ir(r):
         k=s['from']
         need(s['type']==env[f] and 'default' not in s and not s.get('optional'),'wrong type or implicit fallback '+f)
         need(k in ('path','path_keys','path_exists','path_max_len','ast_call_exists','ast_call_kwarg_eq'),'unsupported binding')
+        if 'measurement' in s:
+            need(s['measurement'] is True and k=='path' and s['type'] in ('Nat','Int') and not s.get('transform'),'bad measurement '+f)
         kinds.add(k.startswith('ast_'))
         if not k.startswith('ast_'):
             need(re.fullmatch(r'\$(?:\.[\w-]+|\[(?:\d+|\*)\])*',s['path']),'bad path')
