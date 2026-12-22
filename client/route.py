@@ -293,7 +293,7 @@ def main():
     p.add_argument('--report-only',action='store_true',help='dialog output only, never use as a CI process gate')
     p.add_argument('--to',type=Path)
     p.add_argument('--register',action='store_true')
-    a=p.parse_args()
+    a=p.parse_intermixed_args()
     if (bool(a.files)!=(a.action=='apply') or (a.scope and a.action=='deliver')
             or ((a.rule or a.detail) and a.action!='consult')
             or ((a.to or a.register) and a.action!='deliver')):

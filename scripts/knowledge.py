@@ -222,7 +222,13 @@ def consult(args):
 def assess(rules, artifact, scopes):
     raw = artifact.read_bytes().decode('utf8')
     for rule in rules:
-        bundle = core.facts_for(rule,raw,str(artifact))
+        # A table is not a single path-bound document, even if YAML accepts it.
+        if rule['bind'] and artifact.suffix.lower() in ('.csv', '.tsv'):
+            bundle = dict(artifact=str(artifact), file_sha256=core.sha256_text(raw),
+                          extractor='none', facts={}, slices=[], bundle_status='UNSUPPORTED_FORMAT',
+                          error='表格不能直接绑定为单个对象。请按条款核对原始行。')
+        else:
+            bundle = core.facts_for(rule,raw,str(artifact))
         decision = core.evaluate_rule_v55(rule,scopes,bundle)
         yield rule, bundle, decision
 
