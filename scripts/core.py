@@ -1,7 +1,7 @@
 """FormSy V5.5 standalone. Adapted from v55_core, rule_ir and declarative_extract."""
 import ast, hashlib, json, re, yaml
 from typing import Dict, Any, Optional, List
-ENGINE_VERSION = "formsy-ir-5.5.2"
+ENGINE_VERSION = "formsy-ir-5.5.4-us7.1"
 ALLOWED_VERDICTS = {"P","F","U","N","NEEDS_CONTEXT"}
 def sha256_text(text):
     return "sha256:"+hashlib.sha256(text.encode()).hexdigest()
@@ -232,9 +232,9 @@ def _apply_transform(val: Any, transform: Optional[str]) -> Any:
     if transform == "len":
         return len(val) if hasattr(val, "__len__") else _SENTINEL
     if transform == "max_len":
-        if isinstance(val, list) and val:
-            return max(len(str(x)) for x in val)
-        return 0
+        if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+            return _SENTINEL
+        return max(map(len, val), default=0)
     if transform == "str_set_list":
         return [str(x) for x in val] if isinstance(val, list) else _SENTINEL
     raise ValueError(f"Unknown transform: {transform}")
@@ -270,6 +270,7 @@ def extract_fact_bundle_yaml(
     raw_text: str,
     bind_spec: Dict[str, Dict[str, Any]],
     doc_filter: Optional[Dict[str, Any]] = None,
+    contrast=None,
 ) -> Dict[str, Any]:
     """
     从 YAML/JSON 文本提取带完整来源留痕的 FactBundle：
@@ -300,7 +301,7 @@ def extract_fact_bundle_yaml(
                 raise ValueError('invalid JSON value')
             docs=[json.loads(raw_text,object_pairs_hook=unique,parse_constant=invalid)]
         else:
-            docs = [d for d in yaml.load_all(raw_text, Loader=UniqueLoader) if d is not None]
+            docs = list(yaml.load_all(raw_text, Loader=UniqueLoader))
     except (yaml.YAMLError,ValueError,TypeError) as e:
         ln = e.problem_mark.line + 1 if getattr(e, "problem_mark", None) else "?"
         return {
@@ -314,7 +315,7 @@ def extract_fact_bundle_yaml(
         }
 
     matched = [(i, d) for i, d in enumerate(docs) if _match_doc_filter(d, doc_filter)]
-    if len(matched) != 1:
+    if len(matched) != 1 or matched[0][1] is None:
         return {
             "artifact": artifact_name,
             "file_sha256": fhash,
@@ -334,6 +335,13 @@ def extract_fact_bundle_yaml(
         val = _SENTINEL
         if src_kind == "path":
             val = query_path(doc, path_expr)
+            if contrast and spec.get("transform") == "len" and val is not _SENTINEL:
+                # Character count, item count and key count are different units.
+                # Never issue a length verdict for an untested unit in an existing package.
+                kinds = {type(query_path(yaml.load(case["raw"], Loader=UniqueLoader), path_expr))
+                         for case in contrast.values()}
+                if type(val) not in kinds:
+                    val = _SENTINEL
             val = _apply_transform(val, spec.get("transform"))
         elif src_kind == "path_exists":
             v = query_path(doc, path_expr)
@@ -513,6 +521,24 @@ def evaluate_rule_v55(
         else:
             flat_facts[k] = meta["value"]
 
+    # A proven false conjunct decides an AND even with incomplete siblings.
+    # Never infer a violation from absence, bad types, negated leaves or OR arms.
+    e = rule["formal_expr"]
+    if e["op"] == "and":
+        unknown = {f for f, spec in rule["bind"].items()
+                   if f not in flat_facts or not type_ok(flat_facts[f], spec["type"])}
+        if unknown:
+            failed = set()
+            for term in e["args"]:
+                used = {}
+                _infer_vars(term, used)
+                if used and unknown.isdisjoint(used) and not eval_expr(term, flat_facts):
+                    failed.update(used)
+            if failed:
+                return _log("F", f"failed conjunct on {sorted(failed)}; unknown: {sorted(unknown)}",
+                            [rule["rule_id"]])
+            return _log("U", f"missing or invalid facts: {sorted(unknown)}")
+
     for f, spec in rule["bind"].items():
         if f not in flat_facts:
             return _log("U","missing fact: "+f)
@@ -522,6 +548,7 @@ def evaluate_rule_v55(
             e=rule["formal_expr"]
             if (e.get("op")=="cmp" and e.get("cmp")=="eq" and e["field"]==f
                     and spec["from"]=="path" and not spec.get("transform")
+                    and not spec.get("measurement")
                     and "[*]" not in spec["path"] and bundle["facts"][f]["status"]=="observed"
                     and type(flat_facts[f]) is not type(e["value"])):
                 return _log("F",f"{f}: observed {type(flat_facts[f]).__name__}, expected {spec['type']} literal",
@@ -587,6 +614,17 @@ def leaves(e):
     else:
         yield e
 
+def infer_tier(r):
+    """Describe the encoded condition, independently of risk or publication."""
+    e=r['formal_expr']
+    if e is None:
+        return 'L3_context'
+    if r['residual'] or r['evidence_requirements']:
+        return 'L2_hybrid'
+    simple=(e['op'] in ('in_set','not_in_set') or
+            (e['op']=='cmp' and e['cmp'] in ('eq','ne')))
+    return 'L1_light' if simple else 'L1_lean'
+
 def check_ir(r):
     e=r['formal_expr']
     need(r['tier'] in ('L1_light','L1_lean','L2_hybrid','L3_context'),'tier')
@@ -631,6 +669,8 @@ def check_ir(r):
         k=s['from']
         need(s['type']==env[f] and 'default' not in s and not s.get('optional'),'wrong type or implicit fallback '+f)
         need(k in ('path','path_keys','path_exists','path_max_len','ast_call_exists','ast_call_kwarg_eq'),'unsupported binding')
+        if 'measurement' in s:
+            need(s['measurement'] is True and k=='path' and s['type'] in ('Nat','Int') and not s.get('transform'),'bad measurement '+f)
         kinds.add(k.startswith('ast_'))
         if not k.startswith('ast_'):
             need(re.fullmatch(r'\$(?:\.[\w-]+|\[(?:\d+|\*)\])*',s['path']),'bad path')
@@ -647,12 +687,12 @@ def facts_for(r,raw,name):
         if next(iter(r['bind'].values()))['from'].startswith('ast_'):
             bundle=extract_fact_bundle_python_ast(name,raw,r['bind'])
         else:
-            bundle=extract_fact_bundle_yaml(name,raw,r['bind'])
+            bundle=extract_fact_bundle_yaml(name,raw,r['bind'],contrast=r.get('contrast'))
         for key,item in bundle['facts'].items():
             if item['status']=='observed' and type_ok(item['value'],r['bind'][key]['type']):
                 item['type']=r['bind'][key]['type']
         return bundle
-    except (ValueError,TypeError,OverflowError,RecursionError) as e:
+    except (ValueError,TypeError,OverflowError,RecursionError,yaml.YAMLError) as e:
         return dict(artifact=name,file_sha256=sha256_text(raw),extractor='v55',facts={},bundle_status='PARSE_ERROR',error=str(e),slices=[])
 
 def lean_val(v,t):

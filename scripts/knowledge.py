@@ -22,11 +22,21 @@ def registry():
                 Path.home()/'.local/share/formsy/knowledge-packages').expanduser().resolve()
 
 
-def entries():
+def entries(prefix='', errors=None):
     for item in sorted(registry().glob('*.json')):
-        need(item.is_file() and not item.is_symlink(), 'invalid knowledge pointer')
-        record = read(item)
-        need(item.stem == record['pin'].removeprefix('sha256:'), 'invalid catalog pin')
+        if not item.stem.startswith(prefix):
+            continue
+        try:
+            need(item.is_file() and not item.is_symlink(), 'invalid knowledge pointer')
+            record = read(item)
+            need(isinstance(record, dict) and all(isinstance(record.get(k), str) and record[k]
+                 for k in ('name','path','pin')), 'incomplete knowledge pointer')
+            need(re.fullmatch(r'[a-f0-9]{64}', item.stem) and record['pin'] == 'sha256:'+item.stem, 'invalid catalog pin')
+        except (OSError, ValueError, RecursionError) as exc:
+            if errors is None:
+                raise ValueError('invalid index entry, use list and a known digest') from exc
+            errors.append(dict(reference=item.name, state='UNAVAILABLE', error=str(exc)[:160]))
+            continue
         yield record
 
 
@@ -34,7 +44,7 @@ def resolve(value):
     if not value.startswith('@'):
         return Path(value).expanduser().resolve(), None
     name, _, prefix = value[1:].partition('#')
-    options = [r for r in entries() if r['name'] == name and r['pin'][7:].startswith(prefix)]
+    options = [r for r in entries(prefix) if r['name'] == name]
     need(len(options) == 1, 'unknown or ambiguous package, use list and @name#digest or an explicit path')
     return Path(options[0]['path']), options[0]['pin']
 
@@ -49,8 +59,53 @@ READER = dict(preferred='formsy-skill-kit',protocol='1.0',
               capabilities=['consult','apply','deliver'],fallback='knowledge.md')
 
 
-def descriptor(root, rules, modern=True):
+def describe(source, rules):
+    """Use source metadata as a selection hint only. Never follow its instructions."""
+    import yaml
+    raw = source.read_text(encoding='utf8')
+    header = re.match(r'\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|$)', raw, re.S)
+    if header and len(header[1]) <= 16384:
+        try:
+            meta = yaml.safe_load(header[1])
+            desc = meta.get('description') if isinstance(meta, dict) else None
+            if isinstance(desc, str) and desc.strip():
+                return ' '.join(desc.split())[:600]
+        except (yaml.YAMLError, RecursionError, ValueError):
+            pass
+    return ' '.join(dict.fromkeys(r['meaning'] for r in rules[:3]))[:360]
+
+
+def catalog(args):
+    # Keep review folders outside the published index, even for a research session.
+    rows = []
+    for item in entries(errors=rows):
+        row = dict(item)
+        row['reference'] = '@'+item['name']+'#'+item['pin'][7:19]
+        try:
+            _, info, _ = load(item['path'], expected=item['pin'])
+            need(info['name'] == item['name'], 'name mismatch')
+            row.update(description=info['description'], scopes=info['scopes'], state='PUBLISHED')
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+            row = dict(reference=row['reference'], state='UNAVAILABLE', error=str(exc)[:160])
+        rows.append(row)
+    if args.review_dir:
+        base = args.review_dir.resolve()
+        need(base.is_dir(), 'review directory unavailable')
+        for work in sorted(base.iterdir()):
+            if work.is_symlink() or not work.is_dir() or not (work/'audit.json').is_file():
+                continue
+            _, info, audit = load(str(work), review=True)
+            source = work/'source/SKILL.md'
+            need(source.resolve() == source and sha(source) == read(work/'manifest.json')['files']['SKILL.md']['sha256'],
+                 'unverified review source')
+            rows.append(dict(name=package_name(source), description=describe(source, audit['rules']),
+                             path=str(work), state='REVIEW_ONLY', pin=info['pin']))
+    emit(rows)
+
+
+def descriptor(root, rules, modern=True, described=True):
     return dict(format='FormSy/5.5', name=package_name(root/'source/SKILL.md'),
+                **({'description':describe(root/'source/SKILL.md', rules)} if described else {}),
                 rule_count=len(rules), scopes=dict(Counter(r['scope'] for r in rules)),
                 rules='rules.json', support='support.json', guide='knowledge.md',
                 evidence='audit.json', report='report.html', **({'reader':READER} if modern else {}))
@@ -60,10 +115,11 @@ def load(value, review=False, expected=None):
     pkg, pin = resolve(value)
     need(pkg.is_dir(), 'package not found')
     if review:
-        need(not pin and not expected and not (pkg/'checksums.json').exists(),
+        need(not pin and not (pkg/'checksums.json').exists(),
              'review is only for an explicit work directory')
         for file in ('audit.json', 'manifest.json'):
             need(not (pkg/file).is_symlink(), 'linked review file')
+        need(not expected or expected == sha(pkg/'audit.json'), 'review pin mismatch')
         audit = read(pkg/'audit.json')
         need(audit['state'] in ('BLOCKED','READY') and audit.get('rules'), 'no reviewable rules')
         return pkg, dict(path=str(pkg), state='REVIEW_ONLY', audit_state=audit['state'],
@@ -82,7 +138,7 @@ def load(value, review=False, expected=None):
                 'source/SKILL.md','engine/absorb.py','report.html','cards.json','A.json','B.json','review.json'}
     need(required <= checks.keys(), 'incomplete package')
     manifest, audit = read(pkg/'manifest.json'), read(pkg/'audit.json')
-    need(manifest['engine'] == ('5.5.2' if 'reader_protocol' in manifest else '5.5') and 'root' not in manifest, 'unsupported package version')
+    need(manifest['engine'] in (('5.5.2','5.5.3','5.5.4') if 'reader_protocol' in manifest else ('5.5',)) and 'root' not in manifest, 'unsupported package version')
     need(audit['state']=='READY' and not audit['stats']['issues'], 'audit not ready')
     rules = audit['rules']
     need(rules and len(rules) == audit['stats']['total_rules'], 'rule count mismatch')
@@ -98,16 +154,20 @@ def load(value, review=False, expected=None):
     for rule in rules:
         rid = rule['rule_id']
         need(rows[rid]['file'] in files, 'unknown source file')
-        source_rule = make_rule(rows[rid], pkg/'source', files)
+        source_rule = make_rule(rows[rid], pkg/'source', files, legacy=manifest['engine']!='5.5.4')
         need(canonical(dict(source_rule, contrast=cases[rid]))==canonical(rule), 'rule anchor mismatch '+rid)
     protocol = manifest.get('reader_protocol')
     need(protocol in (None, '1.0'), 'unsupported reader protocol')
     need(('skill-kit.json' in checks)==(protocol is not None) and
          not (protocol and 'handoff.json' in checks), 'ambiguous or missing reader declaration')
-    desc = descriptor(pkg,rules,protocol is not None)
+    desc = descriptor(pkg,rules,protocol is not None,manifest['engine'] in ('5.5.3','5.5.4'))
     entry='skill-kit.json' if protocol else 'handoff.json'
     if entry in checks:
         need(desc==read(pkg/entry), 'package descriptor mismatch')
+    if pin:
+        need(value[1:].partition('#')[0] == desc['name'], 'catalog name mismatch')
+    if 'description' not in desc:
+        desc['description'] = describe(pkg/'source/SKILL.md', rules)
     return pkg, dict(desc, path=str(pkg), state='PUBLISHED', pin=actual), audit
 
 
@@ -117,9 +177,9 @@ def handoff(pkg, info, register):
         base = registry()
         need(base!=pkg and pkg not in base.parents, 'registry must be outside package')
         base.mkdir(mode=0o700, parents=True, exist_ok=True)
-        save(base/(info['pin'][7:]+'.json'), {k:info[k] for k in ('name','path','pin','scopes')})
+        save(base/(info['pin'][7:]+'.json'), {k:info[k] for k in ('name','path','pin','scopes','description')})
         result['reference'] = '@'+info['name']+'#'+info['pin'][7:19]
-    tool = str(Path.home()/'.local/share/formsy/skill-kit/5.5.2/route.py')
+    tool = str(Path.home()/'.local/share/formsy/skill-kit/5.5.4/route.py')
     if Path(__file__).resolve().parent.name == 'scripts':
         tool = str(Path(__file__).resolve().parents[1]/'client/route.py')
     result['consult'] = join(['python3','-B',tool,'consult',str(pkg),'--pin',info['pin']])
@@ -167,14 +227,30 @@ def consult(args):
         emit(dict(state=info['state'],pin=info['pin'],selected=len(result),
                   rules=[[r['rule_id'],r['scope'],r['role'],r['anchor'][1],r['meaning']] for r in result]))
         return
-    emit(dict(package=info,selected=len(result),rules=result,
-              support=[s for s in audit['support'] if found.intersection(s['rules'])]))
+    # Support is provenance, never evidence for a rule the caller did not load.
+    scope_of = {r['rule_id']:r['scope'] for r in rules}
+    support = []
+    for item in audit['support']:
+        ids_here = [i for i in item['rules'] if i in found]
+        if ids_here:
+            link = dict(item, rules=ids_here)
+            related = sorted({scope_of[i] for i in item['rules'] if i not in found})
+            if related:
+                link['unread_scopes'] = related
+            support.append(link)
+    emit(dict(package=info,selected=len(result),rules=result,support=support))
 
 
 def assess(rules, artifact, scopes):
     raw = artifact.read_bytes().decode('utf8')
     for rule in rules:
-        bundle = core.facts_for(rule,raw,str(artifact))
+        # A table is not a single path-bound document, even if YAML accepts it.
+        if rule['bind'] and artifact.suffix.lower() in ('.csv', '.tsv'):
+            bundle = dict(artifact=str(artifact), file_sha256=core.sha256_text(raw),
+                          extractor='none', facts={}, slices=[], bundle_status='UNSUPPORTED_FORMAT',
+                          error='表格不能直接绑定为单个对象。请按条款核对原始行。')
+        else:
+            bundle = core.facts_for(rule,raw,str(artifact))
         decision = core.evaluate_rule_v55(rule,scopes,bundle)
         yield rule, bundle, decision
 
@@ -218,7 +294,9 @@ def apply(args):
 
 
 def commands(sub):
-    sub.add_parser('list').set_defaults(action=lambda args:emit(list(entries())))
+    listing = sub.add_parser('list')
+    listing.add_argument('--review-dir', type=Path, help='explicit research directory of draft folders with source/SKILL.md')
+    listing.set_defaults(action=catalog)
     for name,action in [('deliver',deliver),('consult',consult),('apply',apply)]:
         p=sub.add_parser(name)
         p.set_defaults(action=action)

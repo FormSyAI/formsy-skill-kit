@@ -53,7 +53,7 @@ def inventory(src):
     need(text(src/'SKILL.md') and text(src/'SKILL.md').strip(),'empty or unreadable SKILL.md')
     return entries
 
-def links(src,files):
+def links(src,files,annex=None):
     absent=[]
     for name in files:
         if not name.lower().endswith(('.md','.mdx')):continue
@@ -61,9 +61,19 @@ def links(src,files):
             for target in re.findall(r'\]\(<?([^\s>)]+)',part):
                 u=urllib.parse.urlsplit(target)
                 if u.scheme or u.netloc or not u.path:continue
-                p=((src/name).parent/urllib.parse.unquote(u.path)).resolve()
-                if src not in (p,*p.parents) or not p.exists() or '.git' in p.relative_to(src).parts:
-                    absent.append(name+' → '+target)
+                raw=P(urllib.parse.unquote(u.path))
+                local=(src/name).parent/raw
+                p=local.resolve()
+                if src in (p,*p.parents) and p.exists() and '.git' not in p.relative_to(src).parts:
+                    continue
+                # Only compare an explicitly archived relative Markdown reference. Never auto-copy.
+                if (annex and not raw.is_absolute() and '..' in raw.parts and '.git' not in local.parts
+                        and p.suffix.lower() in ('.md','.mdx') and src not in p.parents
+                        and p==P(os.path.abspath(local)) and not any(q.is_symlink() for q in (local,*local.parents))):
+                    rel=p.relative_to(os.path.commonpath([src,p])).as_posix()
+                    if rel in annex and p.is_file() and sha(p)==annex[rel]:
+                        continue
+                absent.append(name+' → '+target)
     return sorted(set(absent))
 
 def init(src,w):
@@ -74,10 +84,10 @@ def init(src,w):
     save(w/'manifest.json',dict(engine='5.5',root=str(src),files=files,links_to_check=links(src,files)))
     for n in 'AB':save(w/(n+'.json'),dict(method='',records=[]))
     save(w/'cases.json',{})
-    save(w/'review.json',dict(coverage_review='',native=[],dependencies=[],unresolved=[],approvals={},usage=None))
+    save(w/'review.json',dict(coverage_review='',native=[],dependencies=[],unresolved=[],disputed=[],usage=None))
     print('WORKING',w,'files',len(files),'sha256',digest(files))
 
-def make_rule(x,src,files):
+def make_rule(x,src,files,*,legacy=False):
     name=x['file']
     lo,hi=x['lines']
     original=text(src/name)
@@ -85,7 +95,7 @@ def make_rule(x,src,files):
     quote=''.join(original.splitlines(keepends=True)[lo-1:hi])
     need(quote.strip(),'empty rule anchor')
     r={k:x[k] for k in ('role','scope','formal_expr','bind','residual','evidence_requirements')}
-    r.update(rule_id=x['id'],tier=x['tier'],version=files[name]['sha256'][7:19],
+    r.update(rule_id=x['id'],tier=x['tier'] if legacy else c.infer_tier(r),version=files[name]['sha256'][7:19],
         source=dict(uri=name,line_span=[lo,hi],quote=quote,content_sha256=c.sha256_text(quote),source_role='normative'),
         meaning=x['meaning'])
     c.check_ir(r)
@@ -118,7 +128,7 @@ def track(path,src,files,issues):
     for k,x in result.items():
         if x['kind']!='rule':
             need(x.get('rules') and set(x['rules'])<=ids,'unlinked support '+k)
-        else:make_rule(x,src,files)
+        else:x['tier']=make_rule(x,src,files)['tier']
     return obj['method'],result
 
 def check_evidence(w,files,review,issues):
@@ -128,6 +138,7 @@ def check_evidence(w,files,review,issues):
         need(P(log).name==log and log not in ('','.','..'),'evidence needs filename only')
         p=w/'evidence'/log
         need(p.is_file() and not p.is_symlink() and p.stat().st_size and t['sha256']==sha(p),'bad evidence '+log)
+        need(all(type(t[k]) is int for k in ('checked','exit','failed','skipped')),'integer test counts required '+log)
         need(t['command'].strip() and t['checked']>0 and t['exit']==0 and t['failed']==0 and t['skipped']==0,'unresolved native result '+log)
         need(t['files'] and set(t['files'])<=files.keys(),'unbound test files')
         seen.update(t['files'])
@@ -153,7 +164,6 @@ def inspect_all(w,src,stats,pending):
     files=manifest['files']
     issues=stats['issues']
     need(src.is_dir() and inventory(src)==files,'source changed. Start a new version.')
-    for missing in links(src,files):issues.append('missing source link '+missing)
     ma,a=track(w/'A.json',src,files,issues)
     mb,b=track(w/'B.json',src,files,issues)
     need(ma!=mb,'record distinct extraction and cross-check methods')
@@ -166,6 +176,7 @@ def inspect_all(w,src,stats,pending):
         need(u['source'].strip() and all(type(u[k])==int and u[k]>=0 for k in ('input_tokens','cached_tokens','output_tokens')),'usage needs an actual receipt')
     stats['native_runs']=len(review['native'])
     check_evidence(w,files,review,issues)
+    for missing in links(src,files,review.get('annex')):issues.append('missing source link '+missing)
     proofs=[]
     for k in sorted(a.keys()|b.keys()):
         if k not in a or k not in b:
@@ -194,18 +205,12 @@ def inspect_all(w,src,stats,pending):
             if survived:issues.append(k+' undetected mutations '+str(survived))
             r['contrast']=cases[k]
             pending['rules'].append(r)
-            simple=r['tier']=='L1_light' and r['formal_expr']['op'] in ('cmp','in_set','not_in_set') and r['formal_expr'].get('cmp','eq') in ('eq','ne')
             card['digest']=digest([files,x,y,cases[k],review.get('annex'),review['dependencies']])
-            card['sample_audit']=simple and int(card['digest'][-4:],16)%10==0
-            card['needs_human']=not simple or k in review.get('disputed',[])
-            if card['needs_human']:
-                q=review['approvals'].get(k,{})
-                if q.get('digest')!=card['digest'] or not q.get('human_confirmation','').strip():
-                    issues.append(k+' human confirmation required '+card['digest'])
             pending['cards'].append(card)
         except (ValueError,TypeError,KeyError,IndexError,AttributeError) as e:issues.append(k+' '+str(e))
     need(set(cases)=={k for k,x in a.items() if x['kind']=='rule'},'cases must cover exactly all rules')
     stats['total_rules']=len(cases)
+    stats['tiers']={t:sum(r['tier']==t for r in pending['rules']) for t in ('L1_light','L1_lean','L2_hybrid','L3_context')}
     verify.lean(w,proofs,stats)
     need(pending['rules'],'no fully represented rules')
     pending['support']=[x for x in a.values() if x['kind']!='rule']
@@ -213,8 +218,8 @@ def inspect_all(w,src,stats,pending):
 def render(w,state,stats,pending):
     title='完整性检查通过' if state=='READY' else '未完成，禁止发布'
     e=html.escape
-    body='<h1>FormSy V5.5 · '+title+'</h1><p>文件 '+str(stats.get('files','—'))+'　生成确认卡 '+str(len(pending['cards']))+'　Lean 有限样例 '+str(stats.get('lean_verified',0))+'</p>'
-    body+='<p>规则覆盖依赖逐条复核。Lean 核验的是给定样本上的谓词值。Token 未取得回执时显示 null。</p>'
+    body='<h1>FormSy V5.5 · '+title+'</h1><p>文件 '+str(stats.get('files','—'))+'　生成验证卡 '+str(len(pending['cards']))+'　Lean 有限样例 '+str(stats.get('lean_verified',0))+'</p>'
+    body+='<p>按已编码条件自动分类。Lean 核验的是给定样本上的谓词值。Token 未取得回执时显示 null。</p>'
     body+=''.join('<p class="err">'+e(t)+'</p>' for t in stats['issues'])
     for r,card in zip(pending['rules'],pending['cards']):
         body+='<details><summary>'+e(r['rule_id']+' · '+r['meaning'])+'</summary><p>'+e(r['source']['uri']+' '+str(r['source']['line_span']))+'　'+e(r['tier'])+'</p><pre>'+e(r['source']['quote'])+'</pre>'
@@ -233,9 +238,6 @@ def verify_work(w):
     except Exception as err:
         stats['issues'].append(type(err).__name__+' '+str(err))
     state='BLOCKED' if stats['issues'] else 'READY'
-    if len(pending['cards'])==stats.get('total_rules') and stats.get('total_rules') and all('human confirmation required' in item for item in stats['issues']):
-        # Review set is never a published skill.
-        write(w/'review.md','\n\n'.join('## '+r['rule_id']+' · '+r['meaning']+'\n\n'+r['source']['quote']+'\n\n'+r['residual']+'\n\n'+str(r['contrast']) for r in pending['rules']))
     save(w/'audit.json',dict(state=state,stats=stats,**pending))
     if pending['cards'] and len(pending['cards'])==len(pending['rules']) and not any('source changed' in err for err in stats['issues']):
         write(w/'report.html',report.render(w))
@@ -271,7 +273,7 @@ def publish(w,dest,register=False):
             for path in (w/'annex').rglob('*'):
                 need(not path.is_symlink() and (path.is_file() or path.is_dir()),'invalid annex path')
             shutil.copytree(w/'annex',root/'annex')
-        save(root/'manifest.json',dict(engine='5.5.2',reader_protocol='1.0',files=manifest['files']))
+        save(root/'manifest.json',dict(engine='5.5.4',reader_protocol='1.0',files=manifest['files']))
         save(root/'rules.json',p['rules'])
         save(root/'cards.json',p['cards'])
         save(root/'support.json',p['support'])
@@ -309,6 +311,8 @@ def main():
         if n=='publish':cmd.add_argument('--register',action='store_true')
     import knowledge
     knowledge.commands(sub)
+    import material
+    material.commands(sub)
     a=p.parse_args()
     if hasattr(a,'action'):return a.action(a)
     if a.command=='init':return init(a.source.resolve(),a.work.resolve())

@@ -65,7 +65,7 @@ def discover():
                 if obj.get('id')==number:
                     return obj['result']
             raise TimeoutError('skills/list timed out')
-        rpc('initialize',dict(clientInfo=dict(name='formsy_knowledge_reader',title='FormSy',version='5.5.2'),
+        rpc('initialize',dict(clientInfo=dict(name='formsy_knowledge_reader',title='FormSy',version='5.5.4'),
                               capabilities=dict(experimentalApi=True)),1)
         rpc('initialized',{})
         groups=rpc('skills/list',dict(cwds=[cwd],forceReload=True),2)['data']
@@ -87,12 +87,21 @@ def resolve(value):
     index=Path(os.getenv('FORMSY_KNOWLEDGE_HOME') or Path.home()/'.local/share/formsy/knowledge-packages').expanduser()
     opts=[]
     for item in index.glob('*.json'):
+        if not item.stem.startswith(prefix):
+            continue
         info=read(item)
-        if info['name']==name and item.stem.startswith(prefix):
+        if info['name']==name:
             require(info['pin']=='sha256:'+item.stem,'bad index pin')
             opts.append((Path(info['path']).resolve(),info['pin']))
     require(len(opts)==1,'unknown or ambiguous name. Use an explicit path or @name#digest.')
-    return opts[0]
+    pkg, pin = opts[0]
+    source = pkg/'source/SKILL.md'
+    require(source.is_file() and not source.is_symlink(), 'missing skill source')
+    raw = source.read_bytes()
+    match = re.search(r'''(?m)^name:[ \t]*["']?([a-zA-Z0-9_.-]+)["']?[ \t]*$''',
+                      raw.decode('utf8').replace('\r\n','\n'))
+    require(name == (match[1] if match else 'skill-' + sha(raw)[7:19]), 'catalog name mismatch')
+    return pkg, pin
 
 
 def inspect_package(pkg,pins):
@@ -109,7 +118,7 @@ def inspect_package(pkg,pins):
              'manifest.json','audit.json','cards.json','engine/absorb.py','A.json','B.json','review.json'}<=set(checks),'missing files')
     manifest=read(pkg/'manifest.json')
     audit=read(pkg/'audit.json')
-    require(manifest['engine']==('5.5.2' if 'reader_protocol' in manifest else '5.5') and 'root' not in manifest,'unknown package format')
+    require(manifest['engine'] in (('5.5.2','5.5.3','5.5.4') if 'reader_protocol' in manifest else ('5.5',)) and 'root' not in manifest,'unknown package format')
     require(audit['state']=='READY' and not audit['stats']['issues'],'not ready')
     rules=read(pkg/'rules.json')
     require(rules and digest(rules)==digest(audit['rules']) and len(rules)==audit['stats']['total_rules'],'rule mismatch')
@@ -255,11 +264,17 @@ def route(args):
         snapshot=os.getenv('FORMSY_HOST_INVENTORY')
         if snapshot:
             context=json.loads(base64.b64decode(snapshot,validate=True))
-            require(context['cwd']==str(Path.cwd()) and 0<=time.time()-context['ts']<300,
-                    'stale host inventory')
+            age=time.time()-context['ts']
+            require(context['cwd']==str(Path.cwd()) and age>=0, 'invalid host inventory')
             skills=context['skills']
             require(isinstance(skills,list),'inventory unavailable')
-            log['discovery']='host'
+            if age>=300:
+                # Never reuse an expired selection or override a disabled reader.
+                if select_reader(skills,reader,args.action)[0] is not None:
+                    skills=discover()
+                log['discovery']='refresh'
+            else:
+                log['discovery']='host'
         else:
             skills=discover()
             log['discovery']='live'
@@ -293,7 +308,7 @@ def main():
     p.add_argument('--report-only',action='store_true',help='dialog output only, never use as a CI process gate')
     p.add_argument('--to',type=Path)
     p.add_argument('--register',action='store_true')
-    a=p.parse_args()
+    a=p.parse_intermixed_args()
     if (bool(a.files)!=(a.action=='apply') or (a.scope and a.action=='deliver')
             or ((a.rule or a.detail) and a.action!='consult')
             or ((a.to or a.register) and a.action!='deliver')):
