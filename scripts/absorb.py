@@ -311,6 +311,8 @@ def main():
         if n=='publish':cmd.add_argument('--register',action='store_true')
     import knowledge
     knowledge.commands(sub)
+    import material
+    material.commands(sub)
     a=p.parse_args()
     if hasattr(a,'action'):return a.action(a)
     if a.command=='init':return init(a.source.resolve(),a.work.resolve())

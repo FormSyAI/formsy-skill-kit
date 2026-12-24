@@ -227,8 +227,18 @@ def consult(args):
         emit(dict(state=info['state'],pin=info['pin'],selected=len(result),
                   rules=[[r['rule_id'],r['scope'],r['role'],r['anchor'][1],r['meaning']] for r in result]))
         return
-    emit(dict(package=info,selected=len(result),rules=result,
-              support=[s for s in audit['support'] if found.intersection(s['rules'])]))
+    # Support is provenance, never evidence for a rule the caller did not load.
+    scope_of = {r['rule_id']:r['scope'] for r in rules}
+    support = []
+    for item in audit['support']:
+        ids_here = [i for i in item['rules'] if i in found]
+        if ids_here:
+            link = dict(item, rules=ids_here)
+            related = sorted({scope_of[i] for i in item['rules'] if i not in found})
+            if related:
+                link['unread_scopes'] = related
+            support.append(link)
+    emit(dict(package=info,selected=len(result),rules=result,support=support))
 
 
 def assess(rules, artifact, scopes):

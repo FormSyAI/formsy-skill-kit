@@ -1,7 +1,7 @@
 """FormSy V5.5 standalone. Adapted from v55_core, rule_ir and declarative_extract."""
 import ast, hashlib, json, re, yaml
 from typing import Dict, Any, Optional, List
-ENGINE_VERSION = "formsy-ir-5.5.4"
+ENGINE_VERSION = "formsy-ir-5.5.4-us7.1"
 ALLOWED_VERDICTS = {"P","F","U","N","NEEDS_CONTEXT"}
 def sha256_text(text):
     return "sha256:"+hashlib.sha256(text.encode()).hexdigest()
@@ -520,6 +520,24 @@ def evaluate_rule_v55(
             missing_fields.append(k)
         else:
             flat_facts[k] = meta["value"]
+
+    # A proven false conjunct decides an AND even with incomplete siblings.
+    # Never infer a violation from absence, bad types, negated leaves or OR arms.
+    e = rule["formal_expr"]
+    if e["op"] == "and":
+        unknown = {f for f, spec in rule["bind"].items()
+                   if f not in flat_facts or not type_ok(flat_facts[f], spec["type"])}
+        if unknown:
+            failed = set()
+            for term in e["args"]:
+                used = {}
+                _infer_vars(term, used)
+                if used and unknown.isdisjoint(used) and not eval_expr(term, flat_facts):
+                    failed.update(used)
+            if failed:
+                return _log("F", f"failed conjunct on {sorted(failed)}; unknown: {sorted(unknown)}",
+                            [rule["rule_id"]])
+            return _log("U", f"missing or invalid facts: {sorted(unknown)}")
 
     for f, spec in rule["bind"].items():
         if f not in flat_facts:
